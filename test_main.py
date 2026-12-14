@@ -2,6 +2,7 @@ from io import BytesIO
 import unittest
 from unittest.mock import Mock, patch
 
+from google.genai.errors import APIError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from pypdf import PdfWriter
@@ -303,6 +304,85 @@ class FrontendServingTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["total_chunks"], 2)
+
+
+class SummarizeEndpointTests(unittest.TestCase):
+    @patch("main.gemini_client")
+    def test_summarize_uses_gemini_and_defaults_to_medium(self, gemini_client):
+        gemini_client.models.generate_content.return_value.text = "  A clear summary.  "
+
+        response = client.post("/summarize", json={"text": "Source text."})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"summary": "A clear summary."})
+        call = gemini_client.models.generate_content.call_args
+        self.assertEqual(call.kwargs["model"], "gemini-3.5-flash-lite")
+        self.assertIn("one balanced paragraph", call.kwargs["contents"])
+
+    @patch("main.gemini_client")
+    def test_summary_lengths_select_matching_instructions(self, gemini_client):
+        gemini_client.models.generate_content.return_value.text = "Summary."
+        length_instructions = {
+            "short": "1-2 sentences",
+            "medium": "one balanced paragraph",
+            "detailed": "detailed summary",
+        }
+
+        for summary_length, expected_instruction in length_instructions.items():
+            with self.subTest(summary_length=summary_length):
+                response = client.post(
+                    "/summarize",
+                    json={"text": "Source text.", "summary_length": summary_length},
+                )
+
+                self.assertEqual(response.status_code, 200)
+                prompt = gemini_client.models.generate_content.call_args.kwargs["contents"]
+                self.assertIn(expected_instruction, prompt)
+
+    def test_missing_api_key_returns_service_unavailable(self):
+        with patch("main.gemini_client", None):
+            response = client.post("/summarize", json={"text": "Source text."})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "Summarization is not configured"})
+
+    def test_empty_text_and_unknown_summary_length_are_rejected(self):
+        invalid_requests = [
+            {"text": ""},
+            {"text": "   "},
+            {"text": "Source text.", "summary_length": "long"},
+            {"summary_length": "medium"},
+        ]
+
+        for request_data in invalid_requests:
+            with self.subTest(request_data=request_data):
+                response = client.post("/summarize", json=request_data)
+                self.assertEqual(response.status_code, 422)
+
+    @patch("main.gemini_client")
+    def test_gemini_api_error_returns_generic_message(self, gemini_client):
+        gemini_client.models.generate_content.side_effect = APIError(
+            500,
+            {"error": "private upstream detail"},
+        )
+
+        response = client.post("/summarize", json={"text": "Source text."})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Gemini summarization failed. Please try again later."},
+        )
+        self.assertNotIn("private upstream detail", response.text)
+
+    @patch("main.gemini_client")
+    def test_empty_gemini_response_is_reported(self, gemini_client):
+        gemini_client.models.generate_content.return_value.text = None
+
+        response = client.post("/summarize", json={"text": "Source text."})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json(), {"detail": "Gemini returned an empty summary"})
 
 
 if __name__ == "__main__":

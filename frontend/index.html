@@ -8,6 +8,8 @@
   <title>DQ Chunker - Document intelligence, in motion</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="/app.js" defer></script>
   <script type="module" src="/hero-scene.js"></script>
 </head>
@@ -192,9 +194,14 @@
                   <p class="card-step">02</p>
                   <h3 id="results-title">Chunk results</h3>
                 </div>
-                <button class="copy-all-button" id="copy-all" type="button" disabled>
-                  <span aria-hidden="true">▣</span> Copy all
-                </button>
+                <div class="result-actions">
+                  <button class="copy-all-button" id="copy-all" type="button" disabled>
+                    <span aria-hidden="true">▣</span> Copy all
+                  </button>
+                  <button class="clear-results-button" id="clear-results" type="button" disabled>
+                    Clear
+                  </button>
+                </div>
               </div>
               <div class="results-summary" id="results-summary">
                 <span class="summary-label">TOTAL CHUNKS</span>
@@ -212,6 +219,49 @@
               <div class="chunk-list" id="chunk-list" aria-live="polite"></div>
             </section>
           </div>
+
+          <section class="work-card ai-summary-card depth-card reveal" aria-labelledby="summarizer-title">
+            <div class="summary-card-heading">
+              <div>
+                <p class="card-step">03 / GEMINI</p>
+                <h3 id="summarizer-title">AI summarizer</h3>
+                <p class="summary-intro">Create a focused summary from the text or PDF selected above.</p>
+              </div>
+              <span class="summary-ai-badge"><span></span> AI POWERED</span>
+            </div>
+
+            <div class="summary-controls">
+              <label class="summary-length-field" for="summary-length">
+                <span>Summary length</span>
+                <select id="summary-length">
+                  <option value="short">Short</option>
+                  <option value="medium" selected>Medium</option>
+                  <option value="detailed">Detailed</option>
+                </select>
+              </label>
+              <button class="button button-dark summarize-button" id="summarize" type="button">
+                <span class="summarize-label">Summarize source</span>
+                <span class="button-arrow" aria-hidden="true">↗</span>
+                <span class="button-spinner" aria-hidden="true"></span>
+              </button>
+            </div>
+            <p class="summary-status" id="summary-status" role="status" aria-live="polite"></p>
+
+            <div class="summary-output" id="summary-output" aria-live="polite">
+              <div class="summary-placeholder" id="summary-placeholder">
+                <span class="summary-placeholder-mark" aria-hidden="true">✳</span>
+                <strong>Your summary will appear here</strong>
+                <p>Choose text or upload a PDF above, select a length, and summarize.</p>
+              </div>
+              <p class="summary-text is-hidden" id="summary-text"></p>
+            </div>
+
+            <div class="summary-actions">
+              <button class="summary-action" id="copy-summary" type="button" disabled>Copy Summary</button>
+              <button class="summary-action" id="download-summary-txt" type="button" disabled>Download TXT</button>
+              <button class="summary-action" id="download-summary-pdf" type="button" disabled>Download PDF</button>
+            </div>
+          </section>
         </div>
       </section>
 

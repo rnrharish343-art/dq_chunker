@@ -3,3 +3,5 @@ uvicorn
 pypdf
 python-multipart
 python-docx
+google-genai
+python-dotenv

@@ -11,13 +11,24 @@ const totalChunks = document.querySelector("#total-chunks");
 const resultSettings = document.querySelector("#result-settings");
 const emptyResults = document.querySelector("#results-empty");
 const copyAllButton = document.querySelector("#copy-all");
+const clearResultsButton = document.querySelector("#clear-results");
 const characterCount = document.querySelector("#character-count");
 const sourceTabs = [...document.querySelectorAll(".source-tab")];
 const sourcePanels = [...document.querySelectorAll(".source-panel")];
 const sampleButton = document.querySelector("#load-sample");
+const summaryLengthInput = document.querySelector("#summary-length");
+const summarizeButton = document.querySelector("#summarize");
+const summarizeLabel = summarizeButton.querySelector(".summarize-label");
+const summaryStatus = document.querySelector("#summary-status");
+const summaryPlaceholder = document.querySelector("#summary-placeholder");
+const summaryText = document.querySelector("#summary-text");
+const copySummaryButton = document.querySelector("#copy-summary");
+const downloadSummaryTextButton = document.querySelector("#download-summary-txt");
+const downloadSummaryPdfButton = document.querySelector("#download-summary-pdf");
 
 let activeMode = "text";
 let currentChunks = [];
+let currentSummary = "";
 
 const sampleText =
   "A useful chunk is more than a slice of text. It keeps a complete idea together, " +
@@ -268,6 +279,7 @@ function renderResults(result) {
     emptyResults.querySelector("p").textContent = "Choose text or a PDF, set your chunk size, and run the engine.";
   }
   copyAllButton.disabled = result.chunks.length === 0;
+  clearResultsButton.disabled = result.chunks.length === 0;
 }
 
 async function copyText(text, successMessage) {
@@ -282,4 +294,185 @@ async function copyText(text, successMessage) {
 copyAllButton.addEventListener("click", () => {
   const combinedText = currentChunks.map((chunk) => chunk.text).join("\n\n");
   copyText(combinedText, "All chunks copied.");
+});
+
+clearResultsButton.addEventListener("click", () => {
+  currentChunks = [];
+  chunkList.replaceChildren();
+  totalChunks.textContent = "0";
+  resultSettings.textContent = "Waiting for input";
+  emptyResults.classList.remove("is-hidden");
+  emptyResults.querySelector("strong").textContent = "Your results will land here";
+  emptyResults.querySelector("p").textContent = "Choose text or a PDF, set your chunk size, and run the engine.";
+  copyAllButton.disabled = true;
+  clearResultsButton.disabled = true;
+  setStatus("Results cleared. Your input is unchanged.");
+});
+
+function setSummaryStatus(message, isError = false) {
+  summaryStatus.textContent = message;
+  summaryStatus.classList.toggle("is-error", isError);
+}
+
+function resetSummaryOutput() {
+  currentSummary = "";
+  summaryText.textContent = "";
+  summaryText.classList.add("is-hidden");
+  summaryPlaceholder.classList.remove("is-hidden");
+  summaryPlaceholder.querySelector("strong").textContent = "Your summary will appear here";
+  summaryPlaceholder.querySelector("p").textContent =
+    "Choose text or upload a PDF above, select a length, and summarize.";
+  copySummaryButton.disabled = true;
+  downloadSummaryTextButton.disabled = true;
+  downloadSummaryPdfButton.disabled = true;
+}
+
+function setSummaryLoading(isLoading, label = "Summarize source") {
+  summarizeButton.disabled = isLoading;
+  summarizeButton.classList.toggle("is-loading", isLoading);
+  summarizeButton.setAttribute("aria-busy", String(isLoading));
+  summarizeLabel.textContent = label;
+}
+
+async function extractPdfText(file) {
+  const pdfjs = window.pdfjsLib;
+  if (!pdfjs) {
+    throw new Error("PDF text extraction could not load. Check your connection and try again.");
+  }
+
+  pdfjs.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const pdf = await pdfjs.getDocument({
+    data: new Uint8Array(await file.arrayBuffer()),
+  }).promise;
+
+  try {
+    const pageTexts = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const pageText = content.items
+        .map((item) => {
+          if (!("str" in item)) return "";
+          return `${item.str}${item.hasEOL ? "\n" : " "}`;
+        })
+        .join("")
+        .replace(/[ \t]+\n/g, "\n")
+        .trim();
+
+      if (pageText) pageTexts.push(pageText);
+    }
+    return pageTexts.join("\n\n");
+  } finally {
+    await pdf.destroy();
+  }
+}
+
+async function getSummarySourceText() {
+  if (activeMode === "text") {
+    return textInput.value;
+  }
+
+  const file = fileInput.files[0];
+  if (!file) throw new Error("Choose a PDF file before summarizing.");
+
+  setSummaryLoading(true, "Extracting PDF text...");
+  const extractedText = await extractPdfText(file);
+  if (!extractedText.trim()) {
+    throw new Error("No selectable text was found in this PDF. Scanned PDFs need OCR.");
+  }
+  return extractedText;
+}
+
+summarizeButton.addEventListener("click", async () => {
+  resetSummaryOutput();
+  setSummaryStatus("");
+
+  try {
+    const sourceText = await getSummarySourceText();
+    if (!sourceText.trim()) {
+      throw new Error("Enter some text before requesting a summary.");
+    }
+
+    setSummaryLoading(true, "Summarizing...");
+    const response = await fetch("/summarize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: sourceText,
+        summary_length: summaryLengthInput.value,
+      }),
+    });
+    const result = await readResponse(response);
+    currentSummary = typeof result.summary === "string" ? result.summary.trim() : "";
+    if (!currentSummary) {
+      throw new Error("The summarization service returned an empty summary.");
+    }
+
+    summaryText.textContent = currentSummary;
+    summaryText.classList.remove("is-hidden");
+    summaryPlaceholder.classList.add("is-hidden");
+    copySummaryButton.disabled = false;
+    downloadSummaryTextButton.disabled = false;
+    downloadSummaryPdfButton.disabled = false;
+    setSummaryStatus("Summary ready.");
+  } catch (error) {
+    setSummaryStatus(error.message || "Unable to create a summary right now.", true);
+  } finally {
+    setSummaryLoading(false);
+  }
+});
+
+copySummaryButton.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(currentSummary);
+    setSummaryStatus("Summary copied.");
+  } catch {
+    setSummaryStatus("Clipboard access is unavailable in this browser.", true);
+  }
+});
+
+function downloadTextFile(filename, contents, contentType) {
+  const file = new Blob([contents], { type: contentType });
+  const downloadUrl = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = downloadUrl;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+}
+
+downloadSummaryTextButton.addEventListener("click", () => {
+  downloadTextFile("dq-chunker-summary.txt", currentSummary, "text/plain;charset=utf-8");
+  setSummaryStatus("TXT download started.");
+});
+
+downloadSummaryPdfButton.addEventListener("click", () => {
+  try {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      throw new Error("PDF download could not load. Check your connection and try again.");
+    }
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF();
+    const margin = 48;
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const lines = pdf.splitTextToSize(currentSummary, pageWidth - margin * 2);
+    let verticalPosition = margin;
+
+    for (const line of lines) {
+      if (verticalPosition > pageHeight - margin) {
+        pdf.addPage();
+        verticalPosition = margin;
+      }
+      pdf.text(line, margin, verticalPosition);
+      verticalPosition += 16;
+    }
+
+    pdf.save("dq-chunker-summary.pdf");
+    setSummaryStatus("PDF download started.");
+  } catch (error) {
+    setSummaryStatus(error.message || "Unable to create a PDF download.", true);
+  }
 });
