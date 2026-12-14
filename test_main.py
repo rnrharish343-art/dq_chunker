@@ -263,5 +263,47 @@ class PdfChunkEndpointTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
 
+class FrontendServingTests(unittest.TestCase):
+    def test_homepage_serves_frontend_html_and_root_relative_assets(self):
+        response = client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn("DQ Chunker", response.text)
+        self.assertIn('href="/styles.css"', response.text)
+        self.assertIn('src="/app.js"', response.text)
+        self.assertIn('src="/hero-scene.js"', response.text)
+
+    def test_frontend_assets_are_served(self):
+        assets = [
+            ("/styles.css", "text/css"),
+            ("/app.js", "javascript"),
+            ("/hero-scene.js", "javascript"),
+        ]
+
+        for path, expected_content_type in assets:
+            with self.subTest(path=path):
+                response = client.get(path)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(expected_content_type, response.headers["content-type"])
+                self.assertTrue(response.content)
+
+    def test_health_endpoint_remains_available(self):
+        response = client.get("/health")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "healthy"})
+
+    def test_text_chunk_endpoint_remains_available(self):
+        response = client.post(
+            "/chunk",
+            json={"text": "one two three", "chunk_size": 7, "overlap": 0},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_chunks"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

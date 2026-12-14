@@ -1,7 +1,9 @@
 from io import BytesIO
+from pathlib import Path
 import re
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -80,14 +82,6 @@ def chunk_text(
     return chunks
 
 
-@app.get("/")
-def home():
-    return {
-        "message": "Welcome to DQ Chunker!",
-        "status": "Application is running"
-    }
-
-
 @app.get("/health")
 def health():
     return {"status": "healthy"}
@@ -160,3 +154,10 @@ async def create_pdf_chunks(
         "overlap": overlap,
         "chunks": chunks,
     }
+
+
+app.mount(
+    "/",
+    StaticFiles(directory=Path(__file__).parent / "frontend", html=True),
+    name="frontend",
+)
