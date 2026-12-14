@@ -1,8 +1,14 @@
+from io import BytesIO
 import unittest
+from unittest.mock import Mock, patch
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from pypdf import PdfWriter
 
-from main import ChunkRequest, chunk_text, create_chunks
+from main import ChunkRequest, app, chunk_text, create_chunks
+
+client = TestClient(app)
 
 
 class ChunkTextTests(unittest.TestCase):
@@ -150,6 +156,111 @@ class ChunkTextTests(unittest.TestCase):
                 ],
             },
         )
+
+
+class PdfChunkEndpointTests(unittest.TestCase):
+    def create_pdf(self, page_count=0):
+        writer = PdfWriter()
+        for _ in range(page_count):
+            writer.add_blank_page(width=72, height=72)
+        output = BytesIO()
+        writer.write(output)
+        return output.getvalue()
+
+    def upload_pdf(self, pdf_bytes, params=None):
+        return client.post(
+            "/chunk/pdf",
+            files={"file": ("sample.pdf", pdf_bytes, "application/pdf")},
+            params=params,
+        )
+
+    @patch("main.PdfReader")
+    def test_extracts_each_page_and_attaches_page_numbers(self, pdf_reader):
+        first_page = Mock()
+        first_page.extract_text.return_value = "alpha beta gamma"
+        second_page = Mock()
+        second_page.extract_text.return_value = "delta epsilon"
+        pdf_reader.return_value.pages = [first_page, second_page]
+        pdf_reader.return_value.is_encrypted = False
+
+        response = self.upload_pdf(
+            b"%PDF-1.4\nmock document",
+            params={"chunk_size": 10, "overlap": 4},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "total_chunks": 4,
+                "chunk_size": 10,
+                "overlap": 4,
+                "chunks": [
+                    {
+                        "chunk_id": 0,
+                        "text": "alpha beta",
+                        "start_index": 0,
+                        "end_index": 10,
+                        "page_number": 1,
+                    },
+                    {
+                        "chunk_id": 1,
+                        "text": "beta gamma",
+                        "start_index": 6,
+                        "end_index": 16,
+                        "page_number": 1,
+                    },
+                    {
+                        "chunk_id": 2,
+                        "text": "delta",
+                        "start_index": 0,
+                        "end_index": 5,
+                        "page_number": 2,
+                    },
+                    {
+                        "chunk_id": 3,
+                        "text": "epsilon",
+                        "start_index": 6,
+                        "end_index": 13,
+                        "page_number": 2,
+                    },
+                ],
+            },
+        )
+        first_page.extract_text.assert_called_once_with()
+        second_page.extract_text.assert_called_once_with()
+
+    def test_empty_pdf_returns_no_chunks(self):
+        response = self.upload_pdf(self.create_pdf())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_chunks"], 0)
+        self.assertEqual(response.json()["chunks"], [])
+
+    def test_pdf_with_no_extractable_text_returns_no_chunks(self):
+        response = self.upload_pdf(self.create_pdf(page_count=1))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_chunks"], 0)
+        self.assertEqual(response.json()["chunks"], [])
+
+    def test_non_pdf_upload_is_rejected(self):
+        response = self.upload_pdf(b"plain text, not a PDF")
+
+        self.assertEqual(response.status_code, 415)
+
+    def test_unreadable_pdf_is_rejected(self):
+        response = self.upload_pdf(b"%PDF-1.4\nnot a valid PDF structure")
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_invalid_chunk_parameters_are_rejected(self):
+        response = self.upload_pdf(
+            b"%PDF-1.4\nmock document",
+            params={"chunk_size": 10, "overlap": 10},
+        )
+
+        self.assertEqual(response.status_code, 422)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,10 @@
+from io import BytesIO
 import re
 
-from fastapi import FastAPI
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field, model_validator
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 app = FastAPI(title="DQ Chunker")
 
@@ -103,4 +106,57 @@ def create_chunks(request: ChunkRequest):
         "chunk_size": request.chunk_size,
         "overlap": request.overlap,
         "chunks": chunks
+    }
+
+
+@app.post("/chunk/pdf")
+async def create_pdf_chunks(
+    file: UploadFile = File(...),
+    chunk_size: int = Query(default=100, gt=0),
+    overlap: int = Query(default=10, ge=0),
+):
+    if overlap >= chunk_size:
+        raise HTTPException(
+            status_code=422,
+            detail="overlap must be smaller than chunk_size",
+        )
+
+    file_contents = await file.read()
+    if b"%PDF-" not in file_contents[:1024]:
+        raise HTTPException(
+            status_code=415,
+            detail="Uploaded file is not a PDF",
+        )
+
+    chunks = []
+    try:
+        reader = PdfReader(BytesIO(file_contents))
+
+        if reader.is_encrypted:
+            raise HTTPException(
+                status_code=400,
+                detail="Password-protected PDFs are not supported",
+            )
+
+        for page_number, page in enumerate(reader.pages, start=1):
+            page_text = page.extract_text()
+            if not page_text:
+                continue
+
+            # Chunk each page separately so every result has one source page.
+            for chunk in chunk_text(page_text, chunk_size, overlap):
+                chunk["chunk_id"] = len(chunks)
+                chunk["page_number"] = page_number
+                chunks.append(chunk)
+    except PdfReadError as error:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read the uploaded PDF",
+        ) from error
+
+    return {
+        "total_chunks": len(chunks),
+        "chunk_size": chunk_size,
+        "overlap": overlap,
+        "chunks": chunks,
     }
